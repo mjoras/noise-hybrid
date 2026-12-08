@@ -3,8 +3,9 @@ use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 
 use super::{
-    AeadCipher, AesGcmCipher, DiffieHellmanKeyEncapsulation, Hash, HybridKeyEncapsulation,
-    KeyEncapsulation, MlKem1024KeyEncapsulation, RandomSource, Sha512Hash, X448DiffieHellman,
+    AeadCipher, AesGcmCipher, DiffieHellman, DiffieHellmanKeyEncapsulation, Hash,
+    HybridKeyEncapsulation, KeyEncapsulation, MlKem1024KeyEncapsulation, P384DiffieHellman,
+    P521DiffieHellman, RandomSource, Sha512Hash, X448DiffieHellman,
 };
 use crate::keys::{NoiseKeyPair, NoisePublicKey};
 use crate::Error;
@@ -33,15 +34,13 @@ impl CipherSuite {
     }
 
     /// Finds a suite by the algorithm sections of a Noise protocol name,
-    /// such as `"MLKEM1024+448_AESGCM_SHA512"`.
+    /// one of `"MLKEM1024+448_AESGCM_SHA512"`,
+    /// `"MLKEM1024+P384_AESGCM_SHA512"` or `"MLKEM1024+P521_AESGCM_SHA512"`.
     pub fn for_name(name: &str) -> Result<CipherSuite, Error> {
-        let suite = Self::ml_kem_1024_with_x448();
-
-        if suite.name() != name {
-            return Err(Error::UnsupportedProtocol(name.to_string()));
-        }
-
-        Ok(suite)
+        Self::named_suites()
+            .into_iter()
+            .find(|suite| suite.name() == name)
+            .ok_or_else(|| Error::UnsupportedProtocol(name.to_string()))
     }
 
     pub fn name(&self) -> String {
@@ -88,12 +87,23 @@ impl CipherSuite {
         Ok(NoisePublicKey::new(serialized.to_vec()))
     }
 
-    /// The one suite with a name: ML-KEM-1024 followed by X448 as a KEM, with
+    /// The suites with a name: one for each Diffie-Hellman function.
+    fn named_suites() -> [CipherSuite; 3] {
+        [
+            Self::ml_kem_1024_with(Arc::new(X448DiffieHellman)),
+            Self::ml_kem_1024_with(Arc::new(P384DiffieHellman)),
+            Self::ml_kem_1024_with(Arc::new(P521DiffieHellman)),
+        ]
+    }
+
+    /// ML-KEM-1024 followed by a Diffie-Hellman function as a KEM, with
     /// AES-256-GCM and SHA-512.
-    fn ml_kem_1024_with_x448() -> CipherSuite {
-        let x448 = DiffieHellmanKeyEncapsulation::new(Arc::new(X448DiffieHellman));
-        let key_encapsulation =
-            HybridKeyEncapsulation::new(Arc::new(MlKem1024KeyEncapsulation), Arc::new(x448));
+    fn ml_kem_1024_with(diffie_hellman: Arc<dyn DiffieHellman>) -> CipherSuite {
+        let diffie_hellman = DiffieHellmanKeyEncapsulation::new(diffie_hellman);
+        let key_encapsulation = HybridKeyEncapsulation::new(
+            Arc::new(MlKem1024KeyEncapsulation),
+            Arc::new(diffie_hellman),
+        );
 
         CipherSuite::new(
             Arc::new(key_encapsulation),

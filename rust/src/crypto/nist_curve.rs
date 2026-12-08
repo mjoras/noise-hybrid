@@ -1,0 +1,101 @@
+use alloc::vec::Vec;
+use core::marker::PhantomData;
+
+use elliptic_curve::array::typenum::Unsigned;
+use elliptic_curve::sec1::{FromSec1Point, ModulusSize, ToSec1Point};
+use elliptic_curve::{
+    AffinePoint, CurveArithmetic, FieldBytes, FieldBytesSize, PublicKey, SecretKey,
+};
+use zeroize::Zeroizing;
+
+use super::{RandomSource, RawKeyPair};
+use crate::Error;
+
+const UNCOMPRESSED: u8 = 0x04;
+
+/// Diffie-Hellman on a NIST prime curve, shared by the functions that name
+/// one.
+///
+/// A private key is a scalar the length of a field element, big-endian. A
+/// public key is an uncompressed point: the byte 0x04, then the x and y
+/// coordinates. A shared secret is the x-coordinate of the agreed point.
+pub(super) struct NistCurve<C> {
+    curve: PhantomData<C>,
+}
+
+impl<C> NistCurve<C>
+where
+    C: CurveArithmetic,
+    AffinePoint<C>: FromSec1Point<C> + ToSec1Point<C>,
+    FieldBytesSize<C>: ModulusSize,
+{
+    pub(super) const PRIVATE_KEY_LENGTH: usize = FieldBytesSize::<C>::USIZE;
+    pub(super) const PUBLIC_KEY_LENGTH: usize = 1 + 2 * FieldBytesSize::<C>::USIZE;
+
+    /// The mask clears the bits of the first byte drawn that are above the
+    /// group order's highest.
+    pub(super) fn generate_key_pair(random: &mut dyn RandomSource, mask: u8) -> RawKeyPair {
+        let private_key = Self::generate_private_key(random, mask);
+        let scalar = Zeroizing::new(private_key.to_bytes());
+
+        RawKeyPair {
+            public_key: Self::encode_public_key(&private_key.public_key()),
+            private_key: Zeroizing::new(scalar.to_vec()),
+        }
+    }
+
+    /// A point that is not on the curve is rejected. The curve has prime
+    /// order, so there are no points of small order to rule out.
+    pub(super) fn agree(private_key: &[u8], public_key: &[u8]) -> Result<Vec<u8>, Error> {
+        let private_key = Self::decode_private_key(private_key)?;
+        let public_key = Self::decode_public_key(public_key)?;
+
+        Ok(private_key
+            .diffie_hellman(&public_key)
+            .raw_secret_bytes()
+            .to_vec())
+    }
+
+    /// Draws a scalar's worth of bytes and masks the first, then draws
+    /// again in the unlikely case that the result is zero or not below the
+    /// group order.
+    fn generate_private_key(random: &mut dyn RandomSource, mask: u8) -> SecretKey<C> {
+        loop {
+            let mut candidate = Zeroizing::new(FieldBytes::<C>::default());
+            random.fill(&mut candidate);
+            candidate[0] &= mask;
+
+            if let Ok(private_key) = SecretKey::from_bytes(&candidate) {
+                return private_key;
+            }
+        }
+    }
+
+    fn encode_public_key(public_key: &PublicKey<C>) -> Vec<u8> {
+        public_key.to_sec1_point(false).as_bytes().to_vec()
+    }
+
+    /// Fails unless the scalar is the length of a field element, not zero
+    /// and below the group order.
+    fn decode_private_key(private_key: &[u8]) -> Result<SecretKey<C>, Error> {
+        let private_key: &FieldBytes<C> = private_key
+            .try_into()
+            .map_err(|_| Error::InvalidKey("NIST curve private key has the wrong length"))?;
+
+        SecretKey::from_bytes(private_key)
+            .map_err(|_| Error::InvalidKey("NIST curve private key is out of range"))
+    }
+
+    /// Fails unless the bytes are an uncompressed point with both
+    /// coordinates below the field prime, and the point is on the curve.
+    fn decode_public_key(public_key: &[u8]) -> Result<PublicKey<C>, Error> {
+        if public_key.len() != Self::PUBLIC_KEY_LENGTH || public_key[0] != UNCOMPRESSED {
+            return Err(Error::InvalidKey(
+                "NIST curve public key is not an uncompressed point",
+            ));
+        }
+
+        PublicKey::from_sec1_bytes(public_key)
+            .map_err(|_| Error::InvalidKey("NIST curve public key is not a point on the curve"))
+    }
+}

@@ -9,6 +9,9 @@ mod hash;
 mod hybrid_key_encapsulation;
 mod key_encapsulation;
 mod ml_kem_1024_key_encapsulation;
+mod nist_curve;
+mod p384_diffie_hellman;
+mod p521_diffie_hellman;
 mod random_source;
 mod sha512_hash;
 mod x448_diffie_hellman;
@@ -22,6 +25,8 @@ pub use hash::Hash;
 pub use hybrid_key_encapsulation::HybridKeyEncapsulation;
 pub use key_encapsulation::{Encapsulation, KeyEncapsulation};
 pub use ml_kem_1024_key_encapsulation::MlKem1024KeyEncapsulation;
+pub use p384_diffie_hellman::P384DiffieHellman;
+pub use p521_diffie_hellman::P521DiffieHellman;
 pub use random_source::RandomSource;
 #[cfg(feature = "std")]
 pub use random_source::SystemRandom;

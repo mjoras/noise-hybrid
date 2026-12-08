@@ -1,10 +1,11 @@
 //! Noise handshakes with the `mlkem` pattern modifier.
 //!
 //! Every key agreement in a handshake is an encapsulation to a key of a
-//! hybrid KEM, ML-KEM-1024 followed by X448, as described in the
-//! repository's `README.md`. A party drives a [`HandshakeState`] by following
-//! its [`Action`]: writing and reading messages in turn until it calls for a
-//! split, which yields the transport ciphers.
+//! hybrid KEM, ML-KEM-1024 followed by X448, NIST P-384 or NIST P-521, as
+//! described in the repository's `README.md`. A party drives a
+//! [`HandshakeState`] by following its [`Action`]: writing and reading
+//! messages in turn until it calls for a split, which yields the transport
+//! ciphers.
 //!
 //! ```
 //! use noise_hybrid::{HandshakeState, NoiseProtocol, Role, SystemRandom};

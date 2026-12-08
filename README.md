@@ -2,12 +2,12 @@
 
 Java, TypeScript and Rust implementations of the draft `mlkem`
 modifier for the [Noise Protocol Framework](https://noiseprotocol.org/noise.html),
-using a hybrid of ML-KEM-1024 and X448.
+using a hybrid of ML-KEM-1024 and one of X448, P-384 or P-521.
 
 The modifier takes a Noise pattern and replaces each Diffie-Hellman with a
 KEM encapsulation. Here the KEM is a hybrid, so every public key,
-ciphertext, and shared secret is an ML-KEM-1024 value followed by an X448
-value.
+ciphertext, and shared secret is an ML-KEM-1024 value followed by an X448,
+P-384 or P-521 value.
 
 Static keys authenticate by decapsulating, so there are no signatures
 anywhere. The intent is that authentication, as well as confidentiality,
@@ -96,17 +96,21 @@ let ciphertext  = ciphers.sender().encrypt_with_ad(b"", plaintext)?;
 ## 1. Protocol names
 
     Noise_<pattern>mlkem_MLKEM1024+448_AESGCM_SHA512
+    Noise_<pattern>mlkem_MLKEM1024+P384_AESGCM_SHA512
+    Noise_<pattern>mlkem_MLKEM1024+P521_AESGCM_SHA512
 
 If the pattern name already ends in a modifier, `mlkem` is added with a
 plus sign: `KKnoss+mlkem`.
 
-There is one suite:
+There are three suites, which differ only in the KEM:
 
-| Name            | Algorithm                    | Sizes in bytes                                     |
-| --------------- | ---------------------------- | -------------------------------------------------- |
-| `MLKEM1024+448` | the hybrid KEM in section 3  | public key 1624, ciphertext 1624, shared secret 88 |
-| `AESGCM`        | AES-256-GCM                  | key 32, tag 16                                     |
-| `SHA512`        | SHA-512                      | `HASHLEN` 64                                       |
+| Name             | Algorithm                    | Sizes in bytes                                     |
+| ---------------- | ---------------------------- | -------------------------------------------------- |
+| `MLKEM1024+448`  | the hybrid KEM in section 3  | public key 1624, ciphertext 1624, shared secret 88 |
+| `MLKEM1024+P384` | the hybrid KEM in section 3  | public key 1665, ciphertext 1665, shared secret 80 |
+| `MLKEM1024+P521` | the hybrid KEM in section 3  | public key 1701, ciphertext 1701, shared secret 98 |
+| `AESGCM`         | AES-256-GCM                  | key 32, tag 16                                     |
+| `SHA512`         | SHA-512                      | `HASHLEN` 64                                       |
 
 ## 2. Patterns
 
@@ -136,28 +140,38 @@ modifier's rules:
 
 ## 3. The hybrid KEM
 
-`MLKEM1024+448` is ML-KEM-1024 (FIPS 203) alongside X448 (RFC 7748), with
-X448 used as a KEM: the "ciphertext" is the public key of a key pair
-generated for that one encapsulation.
+The hybrid is ML-KEM-1024 (FIPS 203) alongside a Diffie-Hellman function
+used as a KEM: the "ciphertext" is the public key of a key pair generated
+for that one encapsulation. The function is X448 (RFC 7748) in
+`MLKEM1024+448`, NIST P-384 in `MLKEM1024+P384` and NIST P-521 in
+`MLKEM1024+P521`.
 
-| Value         | ML-KEM-1024 part        | X448 part                      | Bytes |
-| ------------- | ----------------------- | ------------------------------ | ----- |
-| Public key    | encapsulation key, 1568 | public key, 56                 | 1624  |
-| Ciphertext    | ciphertext, 1568        | public key of a fresh pair, 56 | 1624  |
-| Shared secret | shared secret, 32       | X448 output, 56                | 88    |
+| Value         | ML-KEM-1024             | X448            | P-384            | P-521            |
+| ------------- | ----------------------- | --------------- | ---------------- | ---------------- |
+| Public key    | encapsulation key, 1568 | public key, 56  | public key, 97   | public key, 133  |
+| Ciphertext    | ciphertext, 1568        | public key, 56  | public key, 97   | public key, 133  |
+| Shared secret | shared secret, 32       | X448 output, 56 | x-coordinate, 48 | x-coordinate, 66 |
 
 `Encaps(pk)`:
 
-    kem_ct, kem_ss = ML-KEM.Encaps(pk[0:1568])
-    x_priv, x_pub  = X448.GenerateKeypair()
-    dh_ss          = X448(x_priv, pk[1568:1624])
-    return kem_ct || x_pub, kem_ss || dh_ss
+    kem_ct, kem_ss  = ML-KEM.Encaps(pk[0:1568])
+    dh_priv, dh_pub = DH.GenerateKeypair()
+    dh_ss           = DH(dh_priv, pk[1568:])
+    return kem_ct || dh_pub, kem_ss || dh_ss
 
 `Decaps(sk, ct)`:
 
     kem_ss = ML-KEM.Decaps(sk.kem, ct[0:1568])
-    dh_ss  = X448(sk.x448, ct[1568:1624])
+    dh_ss  = DH(sk.dh, ct[1568:])
     return kem_ss || dh_ss
+
+A P-384 or P-521 public key is an uncompressed point: the byte `0x04`,
+then the x and y coordinates, big-endian, as 48 bytes each for P-384 and
+66 bytes each for P-521. Compressed points are not accepted. The shared
+secret is the x-coordinate of the agreed point, at the same length.
+
+An encapsulation fails if the X448 output is all zeros, or if the P-384
+or P-521 point is not on the curve.
 
 Static keys and the initiator's ephemeral key are both key pairs of this
 KEM.
@@ -187,7 +201,7 @@ in Noise.
 
 ## 6. Message sizes
 
-`NX1mlkem` with payloads of `p1`, `p2` and `p3` bytes:
+`NX1mlkem` with payloads of `p1`, `p2` and `p3` bytes, using X448:
 
 | Message | Contents                            | Bytes     |
 | ------- | ----------------------------------- | --------- |
@@ -195,15 +209,36 @@ in Noise.
 | 2       | `ekem` 1624, `s` 1640, payload + 16 | 3280 + p2 |
 | 3       | `skem` 1640, payload + 16           | 1656 + p3 |
 
+Using P-384:
+
+| Message | Contents                            | Bytes     |
+| ------- | ----------------------------------- | --------- |
+| 1       | `e` 1665, payload                   | 1665 + p1 |
+| 2       | `ekem` 1665, `s` 1681, payload + 16 | 3362 + p2 |
+| 3       | `skem` 1681, payload + 16           | 1697 + p3 |
+
+And using P-521:
+
+| Message | Contents                            | Bytes     |
+| ------- | ----------------------------------- | --------- |
+| 1       | `e` 1701, payload                   | 1701 + p1 |
+| 2       | `ekem` 1701, `s` 1717, payload + 16 | 3434 + p2 |
+| 3       | `skem` 1717, payload + 16           | 1733 + p3 |
+
 ## 7. Test vectors
 
-`vectors/vectors.json` has one transcript per pattern. Every random input
-is fixed, so an implementation can replay a vector exactly:
+`vectors/vectors.json` has one transcript per pattern for each suite.
+Every random input is fixed, so an implementation can replay a vector
+exactly:
 
 - A key pair takes the ML-KEM key generation seed (`d || z`, 64 bytes),
-  then the X448 private key (56 bytes).
+  then the Diffie-Hellman private key.
 - An encapsulation takes the ML-KEM randomness (`m`, 32 bytes), then the
-  private key for the fresh X448 pair (56 bytes).
+  private key for the fresh Diffie-Hellman pair.
+
+An X448 private key is 56 bytes. A P-384 or P-521 private key is a
+big-endian scalar of 48 or 66 bytes, between 1 and the group order less
+one.
 
 Each party draws in the order it uses things: its ephemeral key pair if
 it has one, then each encapsulation as it comes up.

@@ -69,7 +69,7 @@ describe('vectors', () => {
     for (const role of Role.values()) {
       if (pattern.hasStatic(role)) {
         const key     = partyOf(vector, role).static!;
-        const keyPair = createSuite(new ScriptedRandom(bytes(key.kem_seed), bytes(key.dh_private)).source).generateKeyPair();
+        const keyPair = createSuite(vector, new ScriptedRandom(bytes(key.kem_seed), bytes(key.dh_private)).source).generateKeyPair();
 
         expect(hex(keyPair.getPublicKey().serialize())).toBe(key.public);
         statics.set(role, keyPair);
@@ -81,7 +81,8 @@ describe('vectors', () => {
 
   /**
    * A party draws randomness for its ephemeral key first, then for each
-   * encapsulation in turn. Each draw is for ML-KEM and then for X448.
+   * encapsulation in turn. Each draw is for ML-KEM and then for the
+   * Diffie-Hellman function.
    */
   function createRandoms(vector: Vector): Map<Role, ScriptedRandom> {
     const randoms = new Map<Role, ScriptedRandom>();
@@ -100,7 +101,7 @@ describe('vectors', () => {
     const handshakes = new Map<Role, HandshakeState>();
 
     for (const role of Role.values()) {
-      const protocol = new NoiseProtocol(pattern, createSuite(randoms.get(role)!.source));
+      const protocol = new NoiseProtocol(pattern, createSuite(vector, randoms.get(role)!.source));
 
       handshakes.set(role, HandshakeState.create(protocol, role, {
         prologue:           bytes(vector.prologue),
@@ -112,8 +113,10 @@ describe('vectors', () => {
     return handshakes;
   }
 
-  function createSuite(random: RandomSource): CipherSuite {
-    return CipherSuite.create(new WebCryptoAesGcmCipher(), random);
+  function createSuite(vector: Vector, random: RandomSource): CipherSuite {
+    const suite = vector.protocol_name.split('_').slice(2).join('_');
+
+    return CipherSuite.forName(suite, new WebCryptoAesGcmCipher(), random);
   }
 
   function partyOf(vector: Vector, role: Role): Party {

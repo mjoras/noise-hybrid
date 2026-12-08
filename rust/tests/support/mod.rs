@@ -30,6 +30,10 @@ pub fn bytes(value: &Value) -> Vec<u8> {
     hex::decode(value.as_str().expect("hex string")).expect("valid hex")
 }
 
+pub fn bytes_of(hex: &str) -> Vec<u8> {
+    hex::decode(hex).expect("valid hex")
+}
+
 /// ML-KEM-1024 followed by X448 used as a KEM.
 pub fn key_encapsulation() -> HybridKeyEncapsulation {
     HybridKeyEncapsulation::new(

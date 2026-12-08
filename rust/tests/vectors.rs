@@ -9,24 +9,46 @@ use noise_hybrid::{
     Action, CipherStatePair, HandshakePattern, HandshakeState, NoiseKeyPair, NoiseProtocol, Role,
 };
 use serde_json::Value;
-use support::{bytes, read_vectors, suite, ScriptedRandom};
+use support::{bytes, read_vectors, ScriptedRandom};
+
+const SUITES: [&str; 3] = [
+    "MLKEM1024+448_AESGCM_SHA512",
+    "MLKEM1024+P384_AESGCM_SHA512",
+    "MLKEM1024+P521_AESGCM_SHA512",
+];
 
 #[test]
 fn reproduces_reference_transcripts() {
     let vectors = read_vectors("vectors.json");
-    assert_eq!(vectors.len(), HandshakePattern::ALL.len());
+    assert_eq!(vectors.len(), SUITES.len() * HandshakePattern::ALL.len());
+
+    for suite in SUITES {
+        assert_eq!(
+            vectors.iter().filter(|vector| uses(vector, suite)).count(),
+            HandshakePattern::ALL.len(),
+            "{suite}"
+        );
+    }
 
     for vector in &vectors {
         reproduce(vector);
     }
 }
 
+/// Whether a vector is for a protocol with the given algorithms.
+fn uses(vector: &Value, suite: &str) -> bool {
+    let name = vector["protocol_name"].as_str().unwrap();
+
+    name.ends_with(&format!("_{suite}"))
+}
+
+/// Each vector is replayed with the algorithms its protocol name calls for.
 fn reproduce(vector: &Value) {
     let name = vector["protocol_name"].as_str().unwrap();
-    let pattern = NoiseProtocol::for_name(name).unwrap().pattern();
-    let statics = create_statics(vector, pattern);
+    let protocol = NoiseProtocol::for_name(name).unwrap();
+    let statics = create_statics(vector, &protocol);
     let randoms = create_randoms(vector);
-    let mut handshakes = create_handshakes(vector, pattern, &statics, &randoms);
+    let mut handshakes = create_handshakes(vector, &protocol, &statics, &randoms);
     let mut ciphers: HashMap<Role, CipherStatePair> = HashMap::new();
 
     for message in vector["handshake"].as_array().unwrap() {
@@ -96,7 +118,8 @@ fn reproduce(vector: &Value) {
     }
 }
 
-fn create_statics(vector: &Value, pattern: HandshakePattern) -> HashMap<Role, NoiseKeyPair> {
+fn create_statics(vector: &Value, protocol: &NoiseProtocol) -> HashMap<Role, NoiseKeyPair> {
+    let pattern = protocol.pattern();
     let mut statics = HashMap::new();
 
     for role in Role::ALL
@@ -105,7 +128,7 @@ fn create_statics(vector: &Value, pattern: HandshakePattern) -> HashMap<Role, No
     {
         let key = &party_of(vector, role)["static"];
         let mut random = ScriptedRandom::new(&key_randomness(key));
-        let key_pair = suite().generate_key_pair(&mut random);
+        let key_pair = protocol.generate_static_key_pair(&mut random);
 
         assert_eq!(
             hex::encode(key_pair.public_key().serialize()),
@@ -142,14 +165,14 @@ fn create_randoms(vector: &Value) -> HashMap<Role, ScriptedRandom> {
         .collect()
 }
 
-/// A key pair takes the ML-KEM key generation seed, then the X448 private
-/// key.
+/// A key pair takes the ML-KEM key generation seed, then the Diffie-Hellman
+/// private key.
 fn key_randomness(key: &Value) -> Vec<Vec<u8>> {
     vec![bytes(&key["kem_seed"]), bytes(&key["dh_private"])]
 }
 
 /// An encapsulation takes the ML-KEM randomness, then the private key of the
-/// fresh X448 pair.
+/// fresh Diffie-Hellman pair.
 fn encapsulation_randomness(encapsulation: &Value) -> Vec<Vec<u8>> {
     vec![
         bytes(&encapsulation["kem_random"]),
@@ -159,16 +182,16 @@ fn encapsulation_randomness(encapsulation: &Value) -> Vec<Vec<u8>> {
 
 fn create_handshakes(
     vector: &Value,
-    pattern: HandshakePattern,
+    protocol: &NoiseProtocol,
     statics: &HashMap<Role, NoiseKeyPair>,
     randoms: &HashMap<Role, ScriptedRandom>,
 ) -> HashMap<Role, HandshakeState> {
-    let protocol = NoiseProtocol::new(pattern, suite());
+    let pattern = protocol.pattern();
 
     Role::ALL
         .into_iter()
         .map(|role| {
-            let mut builder = HandshakeState::builder(&protocol, role)
+            let mut builder = HandshakeState::builder(protocol, role)
                 .prologue(&bytes(&vector["prologue"]))
                 .random(randoms[&role].clone());
 

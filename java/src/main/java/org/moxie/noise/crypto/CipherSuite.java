@@ -5,6 +5,7 @@ import org.moxie.noise.keys.NoisePublicKey;
 
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
+import java.util.stream.Stream;
 
 /**
  * The algorithms of a Noise protocol, and the keys built from them.
@@ -22,19 +23,24 @@ public class CipherSuite {
   }
 
   /**
-   * @param name the algorithm sections of a Noise protocol name, such as
-   *             "MLKEM1024+448_AESGCM_SHA512"
+   * @param name the algorithm sections of a Noise protocol name:
+   *             "MLKEM1024+448_AESGCM_SHA512",
+   *             "MLKEM1024+P384_AESGCM_SHA512" or
+   *             "MLKEM1024+P521_AESGCM_SHA512"
    * @throws NoSuchAlgorithmException if the suite is not supported
    */
   public static CipherSuite forName(String name) throws NoSuchAlgorithmException {
-    KeyEncapsulation keyEncapsulation = new HybridKeyEncapsulation(new MlKem1024KeyEncapsulation(), new DiffieHellmanKeyEncapsulation(new X448DiffieHellman()));
-    CipherSuite      suite            = new CipherSuite(keyEncapsulation, new AesGcmCipher(), new Sha512Hash());
+    return Stream.of(new X448DiffieHellman(), new P384DiffieHellman(), new P521DiffieHellman())
+                 .map(CipherSuite::withDiffieHellman)
+                 .filter(suite -> suite.getName().equals(name))
+                 .findFirst()
+                 .orElseThrow(() -> new NoSuchAlgorithmException("Unsupported cipher suite: " + name));
+  }
 
-    if (!suite.getName().equals(name)) {
-      throw new NoSuchAlgorithmException("Unsupported cipher suite: " + name);
-    }
+  private static CipherSuite withDiffieHellman(DiffieHellman diffieHellman) {
+    KeyEncapsulation keyEncapsulation = new HybridKeyEncapsulation(new MlKem1024KeyEncapsulation(), new DiffieHellmanKeyEncapsulation(diffieHellman));
 
-    return suite;
+    return new CipherSuite(keyEncapsulation, new AesGcmCipher(), new Sha512Hash());
   }
 
   public String getName() {
