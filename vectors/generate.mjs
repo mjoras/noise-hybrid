@@ -9,7 +9,7 @@ import { p384, p521 } from '@noble/curves/nist.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { shake256 } from '@noble/hashes/sha3.js';
-import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
+import { ml_kem768, ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
 
 
 // The patterns of the "mlkem" modifier, as its specification lists them.
@@ -29,16 +29,13 @@ const PATTERNS = {
   IX1:    { pre: [],               messages: ['-> e, s', '<- ekem, skem, s', '-> skem'] },
 };
 
-const KEM_PUBLIC_LENGTH = 1568;
-const KEM_CIPHERTEXT_LENGTH = 1568;
-
 const hex    = (bytes) => Buffer.from(bytes).toString('hex');
 const concat = (...parts) => new Uint8Array(Buffer.concat(parts));
 const utf8   = (text) => new TextEncoder().encode(text);
 const random = (label, length) => shake256(utf8(label), { dkLen: length });
 
 // A second modifier on a pattern name is joined with a plus sign.
-const protocolNameOf = (patternName, dh) => `Noise_${patternName}${/[a-z]$/.test(patternName) ? '+' : ''}mlkem_MLKEM1024+${dh.name}_AESGCM_SHA512`;
+const protocolNameOf = (patternName, suite) => `Noise_${patternName}${/[a-z]$/.test(patternName) ? '+' : ''}mlkem_${suite.kem.name}+${suite.dh.name}_AESGCM_SHA512`;
 
 // ---- The Diffie-Hellman functions ----
 
@@ -79,16 +76,28 @@ const nistCurve = (name, curve, scalarLength, topByteMask) => ({
 const P384 = nistCurve('P384', p384, 48, 0xff);
 const P521 = nistCurve('P521', p521, 66, 0x01);
 
+// ---- The ML-KEM parameter sets ----
+
+const MLKEM768  = { name: 'MLKEM768',  kem: ml_kem768,  publicLength: 1184, ciphertextLength: 1088 };
+const MLKEM1024 = { name: 'MLKEM1024', kem: ml_kem1024, publicLength: 1568, ciphertextLength: 1568 };
+
 // ---- The hybrid KEM ----
 //
-// Public keys, ciphertexts and shared secrets are each the ML-KEM value
-// followed by the Diffie-Hellman value. The Diffie-Hellman "ciphertext" is
-// the public key of a key pair made for that one encapsulation.
+// A suite is an ML-KEM parameter set and a Diffie-Hellman function. Public
+// keys, ciphertexts and shared secrets are each the ML-KEM value followed
+// by the Diffie-Hellman value. The Diffie-Hellman "ciphertext" is the
+// public key of a key pair made for that one encapsulation.
 
-function createKey(dh, label) {
-  const kemSeed   = random(`${dh.name === '448' ? '' : `${dh.name} `}${label} kem seed`, 64);
+// Randomness is drawn from labels. Those of MLKEM1024+448 carry no suite
+// name, and every other suite adds the names of what it changes.
+const labelOf = ({ kem }, label) => (kem === MLKEM1024 ? label : `${kem.name} ${label}`);
+
+function createKey(suite, name) {
+  const { dh }    = suite;
+  const label     = labelOf(suite, name);
+  const kemSeed   = random(`${dh === X448 ? '' : `${dh.name} `}${label} kem seed`, 64);
   const dhPrivate = dh.createPrivate(`${label} dh private`);
-  const kem       = ml_kem1024.keygen(kemSeed);
+  const kem       = suite.kem.kem.keygen(kemSeed);
 
   return { kemSeed, dhPrivate, kemSecret: kem.secretKey, public: concat(kem.publicKey, dh.publicOf(dhPrivate)) };
 }
@@ -97,21 +106,23 @@ function describeKey(key) {
   return { kem_seed: hex(key.kemSeed), dh_private: hex(key.dhPrivate), public: hex(key.public) };
 }
 
-function encapsulate(dh, publicKey, label) {
-  const kemRandom = random(`${dh.name === '448' ? '' : `${dh.name} `}${label} kem random`, 32);
+function encapsulate(suite, publicKey, name) {
+  const { dh }    = suite;
+  const label     = labelOf(suite, name);
+  const kemRandom = random(`${dh === X448 ? '' : `${dh.name} `}${label} kem random`, 32);
   const dhPrivate = dh.createPrivate(`${label} dh private`);
-  const kem       = ml_kem1024.encapsulate(publicKey.slice(0, KEM_PUBLIC_LENGTH), kemRandom);
+  const kem       = suite.kem.kem.encapsulate(publicKey.slice(0, suite.kem.publicLength), kemRandom);
 
   return {
     randomness:   { kem_random: hex(kemRandom), dh_private: hex(dhPrivate) },
     ciphertext:   concat(kem.cipherText, dh.publicOf(dhPrivate)),
-    sharedSecret: concat(kem.sharedSecret, dh.agree(dhPrivate, publicKey.slice(KEM_PUBLIC_LENGTH))),
+    sharedSecret: concat(kem.sharedSecret, dh.agree(dhPrivate, publicKey.slice(suite.kem.publicLength))),
   };
 }
 
-function decapsulate(dh, key, ciphertext) {
-  const kemSecret = ml_kem1024.decapsulate(ciphertext.slice(0, KEM_CIPHERTEXT_LENGTH), key.kemSecret);
-  return concat(kemSecret, dh.agree(key.dhPrivate, ciphertext.slice(KEM_CIPHERTEXT_LENGTH)));
+function decapsulate(suite, key, ciphertext) {
+  const kemSecret = suite.kem.kem.decapsulate(ciphertext.slice(0, suite.kem.ciphertextLength), key.kemSecret);
+  return concat(kemSecret, suite.dh.agree(key.dhPrivate, ciphertext.slice(suite.kem.ciphertextLength)));
 }
 
 // ---- SymmetricState ----
@@ -196,14 +207,14 @@ function writeMessage(party, tokens, payload, name) {
   const state = party.symmetric;
 
   const encapsulateTo = (publicKey) => {
-    const result = encapsulate(party.dh, publicKey, `${name} ${party.role} encapsulation ${party.encapsulations.length}`);
+    const result = encapsulate(party.suite, publicKey, `${name} ${party.role} encapsulation ${party.encapsulations.length}`);
     party.encapsulations.push(result.randomness);
     return result;
   };
 
   for (const token of tokens) {
     if (token === 'e') {
-      party.e = createKey(party.dh, `${name} ${party.role} ephemeral`);
+      party.e = createKey(party.suite, `${name} ${party.role} ephemeral`);
       out.push(party.e.public);
       state.mixHash(party.e.public);
     } else if (token === 's') {
@@ -231,8 +242,8 @@ function readMessage(party, tokens, message) {
   let offset  = 0;
   const take  = (length) => message.slice(offset, offset += length);
 
-  const publicLength     = KEM_PUBLIC_LENGTH + party.dh.publicLength;
-  const ciphertextLength = KEM_CIPHERTEXT_LENGTH + party.dh.publicLength;
+  const publicLength     = party.suite.kem.publicLength + party.suite.dh.publicLength;
+  const ciphertextLength = party.suite.kem.ciphertextLength + party.suite.dh.publicLength;
 
   for (const token of tokens) {
     if (token === 'e') {
@@ -243,10 +254,10 @@ function readMessage(party, tokens, message) {
     } else if (token === 'ekem') {
       const ciphertext = take(ciphertextLength);
       state.mixHash(ciphertext);
-      state.mixKey(decapsulate(party.dh, party.e, ciphertext));
+      state.mixKey(decapsulate(party.suite, party.e, ciphertext));
     } else if (token === 'skem') {
       const ciphertext = state.decryptAndHash(take(state.encryptedLength(ciphertextLength)));
-      state.mixKey(decapsulate(party.dh, party.s, ciphertext));
+      state.mixKey(decapsulate(party.suite, party.s, ciphertext));
     } else {
       throw new Error(`unknown token ${token}`);
     }
@@ -255,9 +266,9 @@ function readMessage(party, tokens, message) {
   return state.decryptAndHash(message.slice(offset));
 }
 
-function createVector(patternName, dh, prologue) {
+function createVector(patternName, suite, prologue) {
   const pattern      = PATTERNS[patternName];
-  const protocolName = protocolNameOf(patternName, dh);
+  const protocolName = protocolNameOf(patternName, suite);
   const messages     = pattern.messages.map(parse);
   const pre          = pattern.pre.map(parse);
   const usesStatic   = (role) => [...pre, ...messages].some((m) => m.sender === role && m.tokens.includes('s'));
@@ -267,9 +278,9 @@ function createVector(patternName, dh, prologue) {
   for (const role of ['initiator', 'responder']) {
     parties[role] = {
       role,
-      dh,
+      suite,
       symmetric:      new SymmetricState(protocolName),
-      s:              usesStatic(role) ? createKey(dh, `${patternName} ${role} static`) : null,
+      s:              usesStatic(role) ? createKey(suite, `${patternName} ${role} static`) : null,
       encapsulations: [],
     };
     parties[role].symmetric.mixHash(prologue);
@@ -327,7 +338,10 @@ function createVector(patternName, dh, prologue) {
   };
 }
 
-const vectors = [X448, P384, P521].flatMap((dh) => Object.keys(PATTERNS).map((name) => createVector(name, dh, utf8('noise-mlkem test vectors'))));
+// MLKEM1024 comes first, so that adding a parameter set leaves the vectors
+// before it where they were.
+const SUITES  = [MLKEM1024, MLKEM768].flatMap((kem) => [X448, P384, P521].map((dh) => ({ kem, dh })));
+const vectors = SUITES.flatMap((suite) => Object.keys(PATTERNS).map((name) => createVector(name, suite, utf8('noise-mlkem test vectors'))));
 
 writeFileSync(new URL('./vectors.json', import.meta.url), JSON.stringify({ vectors }, null, 2) + '\n');
 console.log(`wrote ${vectors.length} vectors`);

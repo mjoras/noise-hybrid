@@ -2,10 +2,10 @@
 
 An implementation of the draft `mlkem` modifier for the
 [Noise Protocol Framework](https://noiseprotocol.org/noise.html), using a
-hybrid of ML-KEM-1024 and a Diffie-Hellman function: X448, NIST P-384 or
-NIST P-521. Every Diffie-Hellman in a Noise pattern is replaced by an
-encapsulation to a hybrid key, so you have to break both algorithms to
-learn a secret.
+hybrid of ML-KEM-768 or ML-KEM-1024 and a Diffie-Hellman function: X448,
+NIST P-384 or NIST P-521. Every Diffie-Hellman in a Noise pattern is
+replaced by an encapsulation to a hybrid key, so you have to break both
+algorithms to learn a secret.
 
 The wire format, the thirteen supported patterns and the test vectors are
 described in the [repository](https://github.com/moxie0/noise-hybrid),
@@ -44,9 +44,12 @@ let ciphertext  = ciphers.sender().encrypt_with_ad(b"", plaintext)?;
 Protocols are named `Noise_<pattern>mlkem_<suite>`, where the suite is one
 of
 
-    MLKEM1024+448_AESGCM_SHA512     X448
-    MLKEM1024+P384_AESGCM_SHA512    NIST P-384
-    MLKEM1024+P521_AESGCM_SHA512    NIST P-521
+    MLKEM768+448_AESGCM_SHA512      ML-KEM-768 and X448
+    MLKEM768+P384_AESGCM_SHA512     ML-KEM-768 and NIST P-384
+    MLKEM768+P521_AESGCM_SHA512     ML-KEM-768 and NIST P-521
+    MLKEM1024+448_AESGCM_SHA512     ML-KEM-1024 and X448
+    MLKEM1024+P384_AESGCM_SHA512    ML-KEM-1024 and NIST P-384
+    MLKEM1024+P521_AESGCM_SHA512    ML-KEM-1024 and NIST P-521
 
 and the pattern is one of `N`, `NN`, `NK`, `NX1`, `X1N`, `X1K`, `X1X1`,
 `KN`, `KX1`, `IN` or `IX1`. There are also `KKnoss` and `IKnoss`, which

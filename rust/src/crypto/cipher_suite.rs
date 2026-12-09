@@ -4,8 +4,8 @@ use alloc::sync::Arc;
 
 use super::{
     AeadCipher, AesGcmCipher, DiffieHellman, DiffieHellmanKeyEncapsulation, Hash,
-    HybridKeyEncapsulation, KeyEncapsulation, MlKem1024KeyEncapsulation, P384DiffieHellman,
-    P521DiffieHellman, RandomSource, Sha512Hash, X448DiffieHellman,
+    HybridKeyEncapsulation, KeyEncapsulation, MlKem1024KeyEncapsulation, MlKem768KeyEncapsulation,
+    P384DiffieHellman, P521DiffieHellman, RandomSource, Sha512Hash, X448DiffieHellman,
 };
 use crate::keys::{NoiseKeyPair, NoisePublicKey};
 use crate::Error;
@@ -34,11 +34,10 @@ impl CipherSuite {
     }
 
     /// Finds a suite by the algorithm sections of a Noise protocol name,
-    /// one of `"MLKEM1024+448_AESGCM_SHA512"`,
-    /// `"MLKEM1024+P384_AESGCM_SHA512"` or `"MLKEM1024+P521_AESGCM_SHA512"`.
+    /// such as `"MLKEM1024+448_AESGCM_SHA512"`. The KEM is `MLKEM768` or
+    /// `MLKEM1024`, a plus sign, and `448`, `P384` or `P521`.
     pub fn for_name(name: &str) -> Result<CipherSuite, Error> {
         Self::named_suites()
-            .into_iter()
             .find(|suite| suite.name() == name)
             .ok_or_else(|| Error::UnsupportedProtocol(name.to_string()))
     }
@@ -87,23 +86,35 @@ impl CipherSuite {
         Ok(NoisePublicKey::new(serialized.to_vec()))
     }
 
-    /// The suites with a name: one for each Diffie-Hellman function.
-    fn named_suites() -> [CipherSuite; 3] {
-        [
-            Self::ml_kem_1024_with(Arc::new(X448DiffieHellman)),
-            Self::ml_kem_1024_with(Arc::new(P384DiffieHellman)),
-            Self::ml_kem_1024_with(Arc::new(P521DiffieHellman)),
-        ]
+    /// The suites with a name: one for each ML-KEM parameter set with each
+    /// Diffie-Hellman function.
+    fn named_suites() -> impl Iterator<Item = CipherSuite> {
+        let ml_kems: [Arc<dyn KeyEncapsulation>; 2] = [
+            Arc::new(MlKem768KeyEncapsulation),
+            Arc::new(MlKem1024KeyEncapsulation),
+        ];
+        let diffie_hellmans: [Arc<dyn DiffieHellman>; 3] = [
+            Arc::new(X448DiffieHellman),
+            Arc::new(P384DiffieHellman),
+            Arc::new(P521DiffieHellman),
+        ];
+
+        ml_kems.into_iter().flat_map(move |ml_kem| {
+            diffie_hellmans
+                .clone()
+                .into_iter()
+                .map(move |diffie_hellman| Self::hybrid_of(ml_kem.clone(), diffie_hellman))
+        })
     }
 
-    /// ML-KEM-1024 followed by a Diffie-Hellman function as a KEM, with
+    /// ML-KEM followed by a Diffie-Hellman function as a KEM, with
     /// AES-256-GCM and SHA-512.
-    fn ml_kem_1024_with(diffie_hellman: Arc<dyn DiffieHellman>) -> CipherSuite {
+    fn hybrid_of(
+        ml_kem: Arc<dyn KeyEncapsulation>,
+        diffie_hellman: Arc<dyn DiffieHellman>,
+    ) -> CipherSuite {
         let diffie_hellman = DiffieHellmanKeyEncapsulation::new(diffie_hellman);
-        let key_encapsulation = HybridKeyEncapsulation::new(
-            Arc::new(MlKem1024KeyEncapsulation),
-            Arc::new(diffie_hellman),
-        );
+        let key_encapsulation = HybridKeyEncapsulation::new(ml_kem, Arc::new(diffie_hellman));
 
         CipherSuite::new(
             Arc::new(key_encapsulation),

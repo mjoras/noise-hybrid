@@ -11,7 +11,10 @@ use noise_hybrid::{
 use serde_json::Value;
 use support::{bytes, read_vectors, ScriptedRandom};
 
-const SUITES: [&str; 3] = [
+const SUITES: [&str; 6] = [
+    "MLKEM768+448_AESGCM_SHA512",
+    "MLKEM768+P384_AESGCM_SHA512",
+    "MLKEM768+P521_AESGCM_SHA512",
     "MLKEM1024+448_AESGCM_SHA512",
     "MLKEM1024+P384_AESGCM_SHA512",
     "MLKEM1024+P521_AESGCM_SHA512",

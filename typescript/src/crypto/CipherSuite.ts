@@ -8,6 +8,7 @@ import { Hash } from './Hash.js';
 import { HybridKeyEncapsulation } from './HybridKeyEncapsulation.js';
 import { KeyEncapsulation } from './KeyEncapsulation.js';
 import { MlKem1024KeyEncapsulation } from './MlKem1024KeyEncapsulation.js';
+import { MlKem768KeyEncapsulation } from './MlKem768KeyEncapsulation.js';
 import { P384DiffieHellman } from './P384DiffieHellman.js';
 import { P521DiffieHellman } from './P521DiffieHellman.js';
 import { RandomSource, systemRandom } from './RandomSource.js';
@@ -31,18 +32,18 @@ export class CipherSuite {
   }
 
   /**
-   * @param name the algorithm sections of a Noise protocol name:
-   *             "MLKEM1024+448_AESGCM_SHA512",
-   *             "MLKEM1024+P384_AESGCM_SHA512" or
-   *             "MLKEM1024+P521_AESGCM_SHA512"
+   * @param name the algorithm sections of a Noise protocol name, such as
+   *             "MLKEM1024+448_AESGCM_SHA512". The KEM is "MLKEM768" or
+   *             "MLKEM1024", a plus sign, and "448", "P384" or "P521".
    * @param cipher the AES-GCM implementation to use, for platforms without
    *               the Web Cryptography API
    * @param random the source of randomness for keys and encapsulations
    * @throws Error if the suite is not supported
    */
   static forName(name: string, cipher: AeadCipher = new WebCryptoAesGcmCipher(), random: RandomSource = systemRandom): CipherSuite {
-    const suite = [new X448DiffieHellman(random), new P384DiffieHellman(random), new P521DiffieHellman(random)]
-      .map(diffieHellman => CipherSuite.withDiffieHellman(diffieHellman, cipher, random))
+    const suite = [new MlKem768KeyEncapsulation(random), new MlKem1024KeyEncapsulation(random)]
+      .flatMap(mlKem => [new X448DiffieHellman(random), new P384DiffieHellman(random), new P521DiffieHellman(random)]
+        .map(diffieHellman => CipherSuite.withHybrid(mlKem, diffieHellman, cipher)))
       .find(candidate => candidate.getName() === name);
 
     if (!suite) {
@@ -52,8 +53,8 @@ export class CipherSuite {
     return suite;
   }
 
-  private static withDiffieHellman(diffieHellman: DiffieHellman, cipher: AeadCipher, random: RandomSource): CipherSuite {
-    const keyEncapsulation = new HybridKeyEncapsulation(new MlKem1024KeyEncapsulation(random), new DiffieHellmanKeyEncapsulation(diffieHellman));
+  private static withHybrid(mlKem: KeyEncapsulation, diffieHellman: DiffieHellman, cipher: AeadCipher): CipherSuite {
+    const keyEncapsulation = new HybridKeyEncapsulation(mlKem, new DiffieHellmanKeyEncapsulation(diffieHellman));
 
     return new CipherSuite(keyEncapsulation, cipher, new Sha512Hash());
   }

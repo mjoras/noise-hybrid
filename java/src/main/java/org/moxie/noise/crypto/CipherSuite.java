@@ -23,22 +23,26 @@ public class CipherSuite {
   }
 
   /**
-   * @param name the algorithm sections of a Noise protocol name:
-   *             "MLKEM1024+448_AESGCM_SHA512",
-   *             "MLKEM1024+P384_AESGCM_SHA512" or
-   *             "MLKEM1024+P521_AESGCM_SHA512"
+   * @param name the algorithm sections of a Noise protocol name, such as
+   *             "MLKEM1024+448_AESGCM_SHA512". The KEM is "MLKEM768" or
+   *             "MLKEM1024", a plus sign, and "448", "P384" or "P521".
    * @throws NoSuchAlgorithmException if the suite is not supported
    */
   public static CipherSuite forName(String name) throws NoSuchAlgorithmException {
-    return Stream.of(new X448DiffieHellman(), new P384DiffieHellman(), new P521DiffieHellman())
-                 .map(CipherSuite::withDiffieHellman)
+    return Stream.<KeyEncapsulation>of(new MlKem768KeyEncapsulation(), new MlKem1024KeyEncapsulation())
+                 .flatMap(CipherSuite::withEveryDiffieHellman)
                  .filter(suite -> suite.getName().equals(name))
                  .findFirst()
                  .orElseThrow(() -> new NoSuchAlgorithmException("Unsupported cipher suite: " + name));
   }
 
-  private static CipherSuite withDiffieHellman(DiffieHellman diffieHellman) {
-    KeyEncapsulation keyEncapsulation = new HybridKeyEncapsulation(new MlKem1024KeyEncapsulation(), new DiffieHellmanKeyEncapsulation(diffieHellman));
+  private static Stream<CipherSuite> withEveryDiffieHellman(KeyEncapsulation mlKem) {
+    return Stream.of(new X448DiffieHellman(), new P384DiffieHellman(), new P521DiffieHellman())
+                 .map(diffieHellman -> withHybrid(mlKem, diffieHellman));
+  }
+
+  private static CipherSuite withHybrid(KeyEncapsulation mlKem, DiffieHellman diffieHellman) {
+    KeyEncapsulation keyEncapsulation = new HybridKeyEncapsulation(mlKem, new DiffieHellmanKeyEncapsulation(diffieHellman));
 
     return new CipherSuite(keyEncapsulation, new AesGcmCipher(), new Sha512Hash());
   }

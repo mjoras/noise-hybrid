@@ -10,7 +10,9 @@ import org.moxie.noise.crypto.CipherSuite;
 import org.moxie.noise.crypto.DiffieHellman;
 import org.moxie.noise.crypto.DiffieHellmanKeyEncapsulation;
 import org.moxie.noise.crypto.HybridKeyEncapsulation;
+import org.moxie.noise.crypto.KeyEncapsulation;
 import org.moxie.noise.crypto.MlKem1024KeyEncapsulation;
+import org.moxie.noise.crypto.MlKem768KeyEncapsulation;
 import org.moxie.noise.crypto.P384DiffieHellman;
 import org.moxie.noise.crypto.P521DiffieHellman;
 import org.moxie.noise.crypto.Sha512Hash;
@@ -57,7 +59,7 @@ class VectorTest {
       covered.add(NoiseProtocol.forName(vector.get("protocol_name").asText()).getPattern());
     }
 
-    assertEquals(3 * HandshakePattern.values().length, covered.size());
+    assertEquals(6 * HandshakePattern.values().length, covered.size());
     assertEquals(EnumSet.allOf(HandshakePattern.class), covered.stream().collect(Collectors.toSet()));
   }
 
@@ -176,9 +178,17 @@ class VectorTest {
   }
 
   private CipherSuite createSuite(JsonNode vector, SecureRandom random) {
-    return new CipherSuite(new HybridKeyEncapsulation(new MlKem1024KeyEncapsulation(random), new DiffieHellmanKeyEncapsulation(createDiffieHellman(vector, random))),
+    return new CipherSuite(new HybridKeyEncapsulation(createMlKem(vector, random), new DiffieHellmanKeyEncapsulation(createDiffieHellman(vector, random))),
                            new AesGcmCipher(),
                            new Sha512Hash());
+  }
+
+  private KeyEncapsulation createMlKem(JsonNode vector, SecureRandom random) {
+    return switch (mlKemOf(vector)) {
+      case "MLKEM768"  -> new MlKem768KeyEncapsulation(random);
+      case "MLKEM1024" -> new MlKem1024KeyEncapsulation(random);
+      default          -> throw new IllegalArgumentException(vector.get("protocol_name").asText());
+    };
   }
 
   private DiffieHellman createDiffieHellman(JsonNode vector, SecureRandom random) {
@@ -221,6 +231,12 @@ class VectorTest {
     String suite = vector.get("protocol_name").asText().split("_")[2];
 
     return suite.substring(suite.indexOf('+') + 1);
+  }
+
+  private String mlKemOf(JsonNode vector) {
+    String suite = vector.get("protocol_name").asText().split("_")[2];
+
+    return suite.substring(0, suite.indexOf('+'));
   }
 
   private JsonNode partyOf(JsonNode vector, Role role) {

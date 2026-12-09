@@ -2,8 +2,8 @@
 
 An implementation of the draft `mlkem` modifier for the
 [Noise Protocol Framework](https://noiseprotocol.org/noise.html), using a
-hybrid of ML-KEM-1024 and one of X448, P-384 or P-521. Every
-Diffie-Hellman in a Noise pattern is replaced by an encapsulation to a
+hybrid of ML-KEM-768 or ML-KEM-1024 and one of X448, P-384 or P-521.
+Every Diffie-Hellman in a Noise pattern is replaced by an encapsulation to a
 hybrid key, so you have to break both algorithms to learn a secret.
 
 The wire format, the thirteen supported patterns and the test vectors are
@@ -45,6 +45,8 @@ take a plus sign: `Noise_KKnoss+mlkem_...`.
 
 For P-384 or P-521 in place of X448, use `MLKEM1024+P384` or
 `MLKEM1024+P521` in the name: `Noise_NX1mlkem_MLKEM1024+P384_AESGCM_SHA512`.
+For ML-KEM-768 in place of ML-KEM-1024, use `MLKEM768` with any of the
+three: `Noise_NX1mlkem_MLKEM768+448_AESGCM_SHA512`.
 
 ## License
 

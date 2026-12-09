@@ -2,11 +2,12 @@
 
 Java, TypeScript and Rust implementations of the draft `mlkem`
 modifier for the [Noise Protocol Framework](https://noiseprotocol.org/noise.html),
-using a hybrid of ML-KEM-1024 and one of X448, P-384 or P-521.
+using a hybrid of ML-KEM-768 or ML-KEM-1024 and one of X448, P-384 or
+P-521.
 
 The modifier takes a Noise pattern and replaces each Diffie-Hellman with a
 KEM encapsulation. Here the KEM is a hybrid, so every public key,
-ciphertext, and shared secret is an ML-KEM-1024 value followed by an X448,
+ciphertext, and shared secret is an ML-KEM value followed by an X448,
 P-384 or P-521 value.
 
 Static keys authenticate by decapsulating, so there are no signatures
@@ -95,22 +96,30 @@ let ciphertext  = ciphers.sender().encrypt_with_ad(b"", plaintext)?;
 
 ## 1. Protocol names
 
-    Noise_<pattern>mlkem_MLKEM1024+448_AESGCM_SHA512
-    Noise_<pattern>mlkem_MLKEM1024+P384_AESGCM_SHA512
-    Noise_<pattern>mlkem_MLKEM1024+P521_AESGCM_SHA512
+    Noise_<pattern>mlkem_<kem>_AESGCM_SHA512
 
 If the pattern name already ends in a modifier, `mlkem` is added with a
 plus sign: `KKnoss+mlkem`.
 
-There are three suites, which differ only in the KEM:
+There are six suites, which differ only in the KEM. Each is the hybrid KEM
+in section 3, named for its ML-KEM parameter set and its Diffie-Hellman
+function:
 
-| Name             | Algorithm                    | Sizes in bytes                                     |
-| ---------------- | ---------------------------- | -------------------------------------------------- |
-| `MLKEM1024+448`  | the hybrid KEM in section 3  | public key 1624, ciphertext 1624, shared secret 88 |
-| `MLKEM1024+P384` | the hybrid KEM in section 3  | public key 1665, ciphertext 1665, shared secret 80 |
-| `MLKEM1024+P521` | the hybrid KEM in section 3  | public key 1701, ciphertext 1701, shared secret 98 |
-| `AESGCM`         | AES-256-GCM                  | key 32, tag 16                                     |
-| `SHA512`         | SHA-512                      | `HASHLEN` 64                                       |
+| KEM name         | Public key | Ciphertext | Shared secret |
+| ---------------- | ---------- | ---------- | ------------- |
+| `MLKEM768+448`   | 1240       | 1144       | 88            |
+| `MLKEM768+P384`  | 1281       | 1185       | 80            |
+| `MLKEM768+P521`  | 1317       | 1221       | 98            |
+| `MLKEM1024+448`  | 1624       | 1624       | 88            |
+| `MLKEM1024+P384` | 1665       | 1665       | 80            |
+| `MLKEM1024+P521` | 1701       | 1701       | 98            |
+
+Sizes are in bytes. The other algorithms are the same in every suite:
+
+| Name     | Algorithm   | Sizes in bytes |
+| -------- | ----------- | -------------- |
+| `AESGCM` | AES-256-GCM | key 32, tag 16 |
+| `SHA512` | SHA-512     | `HASHLEN` 64   |
 
 ## 2. Patterns
 
@@ -140,30 +149,44 @@ modifier's rules:
 
 ## 3. The hybrid KEM
 
-The hybrid is ML-KEM-1024 (FIPS 203) alongside a Diffie-Hellman function
-used as a KEM: the "ciphertext" is the public key of a key pair generated
-for that one encapsulation. The function is X448 (RFC 7748) in
-`MLKEM1024+448`, NIST P-384 in `MLKEM1024+P384` and NIST P-521 in
-`MLKEM1024+P521`.
+The hybrid is ML-KEM (FIPS 203) alongside a Diffie-Hellman function used
+as a KEM: the "ciphertext" is the public key of a key pair generated for
+that one encapsulation. The first part of a KEM name is the ML-KEM
+parameter set, ML-KEM-768 for `MLKEM768` and ML-KEM-1024 for `MLKEM1024`.
+The second is the function: X448 (RFC 7748) for `448`, NIST P-384 for
+`P384` and NIST P-521 for `P521`.
 
-| Value         | ML-KEM-1024             | X448            | P-384            | P-521            |
-| ------------- | ----------------------- | --------------- | ---------------- | ---------------- |
-| Public key    | encapsulation key, 1568 | public key, 56  | public key, 97   | public key, 133  |
-| Ciphertext    | ciphertext, 1568        | public key, 56  | public key, 97   | public key, 133  |
-| Shared secret | shared secret, 32       | X448 output, 56 | x-coordinate, 48 | x-coordinate, 66 |
+Each value is the ML-KEM value followed by the Diffie-Hellman value:
 
-`Encaps(pk)`:
+| Value         | ML-KEM-768              | ML-KEM-1024             |
+| ------------- | ----------------------- | ----------------------- |
+| Public key    | encapsulation key, 1184 | encapsulation key, 1568 |
+| Ciphertext    | ciphertext, 1088        | ciphertext, 1568        |
+| Shared secret | shared secret, 32       | shared secret, 32       |
 
-    kem_ct, kem_ss  = ML-KEM.Encaps(pk[0:1568])
+| Value         | X448            | P-384            | P-521            |
+| ------------- | --------------- | ---------------- | ---------------- |
+| Public key    | public key, 56  | public key, 97   | public key, 133  |
+| Ciphertext    | public key, 56  | public key, 97   | public key, 133  |
+| Shared secret | X448 output, 56 | x-coordinate, 48 | x-coordinate, 66 |
+
+With `PKLEN` and `CTLEN` as the lengths of the ML-KEM encapsulation key
+and ciphertext, `Encaps(pk)`:
+
+    kem_ct, kem_ss  = ML-KEM.Encaps(pk[0:PKLEN])
     dh_priv, dh_pub = DH.GenerateKeypair()
-    dh_ss           = DH(dh_priv, pk[1568:])
+    dh_ss           = DH(dh_priv, pk[PKLEN:])
     return kem_ct || dh_pub, kem_ss || dh_ss
 
 `Decaps(sk, ct)`:
 
-    kem_ss = ML-KEM.Decaps(sk.kem, ct[0:1568])
-    dh_ss  = DH(sk.dh, ct[1568:])
+    kem_ss = ML-KEM.Decaps(sk.kem, ct[0:CTLEN])
+    dh_ss  = DH(sk.dh, ct[CTLEN:])
     return kem_ss || dh_ss
+
+An ML-KEM-768 ciphertext is shorter than its encapsulation key, so with
+`MLKEM768` a hybrid ciphertext is 96 bytes shorter than a hybrid public
+key. With `MLKEM1024` the two are the same length.
 
 A P-384 or P-521 public key is an uncompressed point: the byte `0x04`,
 then the x and y coordinates, big-endian, as 48 bytes each for P-384 and
@@ -201,29 +224,25 @@ in Noise.
 
 ## 6. Message sizes
 
-`NX1mlkem` with payloads of `p1`, `p2` and `p3` bytes, using X448:
+`NX1mlkem` with payloads of `p1`, `p2` and `p3` bytes, where `PK` and
+`CT` are the lengths of the suite's public key and ciphertext:
 
-| Message | Contents                            | Bytes     |
-| ------- | ----------------------------------- | --------- |
-| 1       | `e` 1624, payload                   | 1624 + p1 |
-| 2       | `ekem` 1624, `s` 1640, payload + 16 | 3280 + p2 |
-| 3       | `skem` 1640, payload + 16           | 1656 + p3 |
+| Message | Contents                             | Bytes             |
+| ------- | ------------------------------------ | ----------------- |
+| 1       | `e` PK, payload                      | PK + p1           |
+| 2       | `ekem` CT, `s` PK + 16, payload + 16 | CT + PK + 32 + p2 |
+| 3       | `skem` CT + 16, payload + 16         | CT + 32 + p3      |
 
-Using P-384:
+For each suite, in bytes before the payloads:
 
-| Message | Contents                            | Bytes     |
-| ------- | ----------------------------------- | --------- |
-| 1       | `e` 1665, payload                   | 1665 + p1 |
-| 2       | `ekem` 1665, `s` 1681, payload + 16 | 3362 + p2 |
-| 3       | `skem` 1681, payload + 16           | 1697 + p3 |
-
-And using P-521:
-
-| Message | Contents                            | Bytes     |
-| ------- | ----------------------------------- | --------- |
-| 1       | `e` 1701, payload                   | 1701 + p1 |
-| 2       | `ekem` 1701, `s` 1717, payload + 16 | 3434 + p2 |
-| 3       | `skem` 1717, payload + 16           | 1733 + p3 |
+| KEM name         | Message 1 | Message 2 | Message 3 |
+| ---------------- | --------- | --------- | --------- |
+| `MLKEM768+448`   | 1240      | 2416      | 1176      |
+| `MLKEM768+P384`  | 1281      | 2498      | 1217      |
+| `MLKEM768+P521`  | 1317      | 2570      | 1253      |
+| `MLKEM1024+448`  | 1624      | 3280      | 1656      |
+| `MLKEM1024+P384` | 1665      | 3362      | 1697      |
+| `MLKEM1024+P521` | 1701      | 3434      | 1733      |
 
 ## 7. Test vectors
 
