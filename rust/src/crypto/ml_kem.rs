@@ -55,15 +55,24 @@ macro_rules! impl_ml_kem {
                 &self,
                 random: &mut dyn $crate::crypto::RandomSource,
             ) -> $crate::crypto::RawKeyPair {
-                let mut seed = [0u8; $crate::crypto::ml_kem::KEY_SEED_LENGTH];
-                random.fill(&mut seed);
+                use zeroize::Zeroize;
 
-                let key_pair = libcrux_ml_kem::$module::generate_key_pair(seed);
+                let mut seed =
+                    zeroize::Zeroizing::new([0u8; $crate::crypto::ml_kem::KEY_SEED_LENGTH]);
+                random.fill(&mut *seed);
 
-                $crate::crypto::RawKeyPair {
-                    public_key: key_pair.pk().to_vec(),
-                    private_key: zeroize::Zeroizing::new(key_pair.sk().to_vec()),
-                }
+                let (mut private_key, public_key) =
+                    libcrux_ml_kem::$module::generate_key_pair(*seed).into_parts();
+                let key_pair = $crate::crypto::RawKeyPair {
+                    public_key: public_key.as_ref().to_vec(),
+                    private_key: zeroize::Zeroizing::new(private_key.as_ref().to_vec()),
+                };
+
+                // libcrux's own copy of the private key, which it does not
+                // erase itself.
+                private_key[0..].zeroize();
+
+                key_pair
             }
 
             fn encapsulate(
@@ -85,14 +94,16 @@ macro_rules! impl_ml_kem {
                     ));
                 }
 
-                let mut randomness = [0u8; $crate::crypto::ml_kem::ENCAPSULATION_LENGTH];
-                random.fill(&mut randomness);
+                let mut randomness =
+                    zeroize::Zeroizing::new([0u8; $crate::crypto::ml_kem::ENCAPSULATION_LENGTH]);
+                random.fill(&mut *randomness);
 
-                let (ciphertext, shared_secret) = $module::encapsulate(&key, randomness);
+                let (ciphertext, shared_secret) = $module::encapsulate(&key, *randomness);
+                let shared_secret = zeroize::Zeroizing::new(shared_secret);
 
                 Ok($crate::crypto::Encapsulation {
                     ciphertext: ciphertext.as_ref().to_vec(),
-                    shared_secret: shared_secret.to_vec(),
+                    shared_secret: zeroize::Zeroizing::new(shared_secret.to_vec()),
                 })
             }
 
@@ -100,17 +111,29 @@ macro_rules! impl_ml_kem {
                 &self,
                 private_key: &[u8],
                 ciphertext: &[u8],
-            ) -> Result<alloc::vec::Vec<u8>, $crate::Error> {
+            ) -> Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, $crate::Error> {
                 use libcrux_ml_kem::$module;
+                use zeroize::Zeroize;
 
-                let private_key = $module::$private_key::try_from(private_key).map_err(|_| {
-                    $crate::Error::InvalidKey("ML-KEM private key has the wrong length")
-                })?;
-                let ciphertext = $module::$ciphertext::try_from(ciphertext).map_err(|_| {
-                    $crate::Error::InvalidMessage("ML-KEM ciphertext has the wrong length")
-                })?;
+                let mut private_key =
+                    $module::$private_key::try_from(private_key).map_err(|_| {
+                        $crate::Error::InvalidKey("ML-KEM private key has the wrong length")
+                    })?;
 
-                Ok($module::decapsulate(&private_key, &ciphertext).to_vec())
+                // Decapsulating is a `map` rather than a `?`, so that
+                // libcrux's copy of the private key is erased whether or
+                // not the ciphertext is the right length.
+                let shared_secret = $module::$ciphertext::try_from(ciphertext)
+                    .map_err(|_| {
+                        $crate::Error::InvalidMessage("ML-KEM ciphertext has the wrong length")
+                    })
+                    .map(|ciphertext| {
+                        zeroize::Zeroizing::new($module::decapsulate(&private_key, &ciphertext))
+                    });
+
+                private_key[0..].zeroize();
+
+                shared_secret.map(|shared_secret| zeroize::Zeroizing::new(shared_secret.to_vec()))
             }
         }
     };

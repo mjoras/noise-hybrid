@@ -2,6 +2,8 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
 
+use zeroize::Zeroizing;
+
 use crate::crypto::{CipherSuite, Encapsulation, RandomSource};
 use crate::keys::{NoiseKeyPair, NoisePublicKey};
 use crate::message_reader::MessageReader;
@@ -23,8 +25,8 @@ pub enum Action {
 ///
 /// The caller follows [`action`](Self::action): writing and reading messages
 /// in turn until it calls for a split, which yields the transport ciphers.
-/// Once anything fails, the handshake reports [`Action::Failed`] and cannot
-/// be continued.
+/// Once anything fails, the handshake reports [`Action::Failed`], cannot be
+/// continued, and has erased its secrets.
 pub struct HandshakeState {
     role: Role,
     protocol: NoiseProtocol,
@@ -89,11 +91,19 @@ impl HandshakeState {
     }
 
     /// Yields the ciphers for the established channel.
+    ///
+    /// The handshake's own secrets are erased as it splits: its chaining
+    /// key and cipher, and the key pairs it was given or made. What is not
+    /// a secret is kept, so [`remote_static_key`](Self::remote_static_key)
+    /// and [`handshake_hash`](Self::handshake_hash) still answer.
     pub fn split(&mut self) -> Result<CipherStatePair, Error> {
         self.require_action(Action::Split)?;
         self.split = true;
 
-        Ok(self.symmetric_state.split(self.role))
+        let ciphers = self.symmetric_state.split(self.role);
+        self.erase_secrets();
+
+        Ok(ciphers)
     }
 
     /// The peer's static public key, once it has been received or if it was
@@ -236,11 +246,15 @@ impl HandshakeState {
         Ok(())
     }
 
+    /// Every pattern encapsulates to an ephemeral key at most once, so the
+    /// key pair is taken here and its private key erased when it is dropped,
+    /// rather than kept for the rest of the handshake.
     fn read_ephemeral_encapsulation(&mut self, reader: &mut MessageReader) -> Result<(), Error> {
         let ciphertext = reader.read(self.suite().key_encapsulation().ciphertext_length())?;
         self.symmetric_state.mix_hash(ciphertext);
 
-        let shared_secret = self.decapsulate(Self::require(&self.local_ephemeral)?, ciphertext)?;
+        let ephemeral = Self::take(&mut self.local_ephemeral)?;
+        let shared_secret = self.decapsulate(&ephemeral, ciphertext)?;
         self.symmetric_state.mix_key(&shared_secret);
 
         Ok(())
@@ -257,7 +271,11 @@ impl HandshakeState {
         Ok(())
     }
 
-    fn decapsulate(&self, key_pair: &NoiseKeyPair, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+    fn decapsulate(
+        &self,
+        key_pair: &NoiseKeyPair,
+        ciphertext: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.suite()
             .key_encapsulation()
             .decapsulate(key_pair.private_key(), ciphertext)
@@ -311,19 +329,36 @@ impl HandshakeState {
     }
 
     /// Moves to the next message if the current one succeeded, and otherwise
-    /// fails the handshake for good.
+    /// fails the handshake for good and erases its secrets.
     fn advance<T>(&mut self, result: Result<T, Error>) -> Result<T, Error> {
         match result {
             Ok(_) => self.message_index += 1,
-            Err(_) => self.failed = true,
+            Err(_) => {
+                self.failed = true;
+                self.erase_secrets();
+            }
         }
 
         result
     }
 
+    /// Drops everything secret the handshake holds. The public keys and the
+    /// handshake hash are kept.
+    fn erase_secrets(&mut self) {
+        self.symmetric_state.erase_secrets();
+        self.local_static = None;
+        self.local_ephemeral = None;
+    }
+
     /// A key a valid pattern guarantees is present by the time it is used.
     fn require<T>(key: &Option<T>) -> Result<&T, Error> {
         key.as_ref().ok_or(Error::InvalidKey(
+            "pattern uses a key before it is available",
+        ))
+    }
+
+    fn take<T>(key: &mut Option<T>) -> Result<T, Error> {
+        key.take().ok_or(Error::InvalidKey(
             "pattern uses a key before it is available",
         ))
     }
@@ -479,5 +514,122 @@ impl HandshakeStateBuilder {
         random.ok_or_else(|| {
             Error::InvalidConfiguration(alloc::string::String::from("a random source is required"))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Randomness that counts, so a test needs no operating system to ask.
+    /// Where the count starts tells one party's keys from another's.
+    struct CountingRandom(u8);
+
+    impl RandomSource for CountingRandom {
+        fn fill(&mut self, bytes: &mut [u8]) {
+            for byte in bytes {
+                self.0 = self.0.wrapping_add(1);
+                *byte = self.0;
+            }
+        }
+    }
+
+    /// Both sides of an NX1 handshake, which gives the initiator an
+    /// ephemeral key and the responder a static one.
+    fn parties() -> (HandshakeState, HandshakeState) {
+        let protocol =
+            NoiseProtocol::for_name("Noise_NX1mlkem_MLKEM768+448_AESGCM_SHA512").unwrap();
+        let static_key = protocol.generate_static_key_pair(&mut CountingRandom(0));
+
+        let initiator = HandshakeState::builder(&protocol, Role::Initiator)
+            .random(CountingRandom(100))
+            .build()
+            .unwrap();
+        let responder = HandshakeState::builder(&protocol, Role::Responder)
+            .local_static_key_pair(static_key)
+            .random(CountingRandom(200))
+            .build()
+            .unwrap();
+
+        (initiator, responder)
+    }
+
+    #[test]
+    fn drops_the_ephemeral_key_pair_once_it_has_decapsulated() {
+        let (mut initiator, mut responder) = parties();
+
+        let first = initiator.write_message(b"payload").unwrap();
+        responder.read_message(&first).unwrap();
+        let second = responder.write_message(b"payload").unwrap();
+
+        assert!(initiator.local_ephemeral.is_some());
+        initiator.read_message(&second).unwrap();
+
+        assert!(initiator.local_ephemeral.is_none());
+        assert_eq!(initiator.action(), Action::WriteMessage);
+    }
+
+    #[test]
+    fn erases_its_secrets_when_it_splits_and_keeps_what_is_public() {
+        let (mut initiator, mut responder) = parties();
+
+        let first = initiator.write_message(b"payload").unwrap();
+        responder.read_message(&first).unwrap();
+        let second = responder.write_message(b"payload").unwrap();
+        initiator.read_message(&second).unwrap();
+        let third = initiator.write_message(b"payload").unwrap();
+        responder.read_message(&third).unwrap();
+
+        let hash = initiator.handshake_hash().unwrap().to_vec();
+        let remote_static = initiator.remote_static_key().cloned();
+        assert!(responder.local_static.is_some());
+
+        let mut client = initiator.split().unwrap();
+        let mut server = responder.split().unwrap();
+
+        assert!(initiator.local_static.is_none());
+        assert!(initiator.local_ephemeral.is_none());
+        assert!(responder.local_static.is_none());
+        assert!(responder.local_ephemeral.is_none());
+        assert_eq!(initiator.handshake_hash(), Some(hash.as_slice()));
+        assert_eq!(initiator.remote_static_key().cloned(), remote_static);
+        assert!(matches!(
+            initiator.split(),
+            Err(Error::UnexpectedAction { .. })
+        ));
+
+        let ciphertext = client.sender().encrypt_with_ad(b"", b"hello").unwrap();
+        assert_eq!(
+            server.receiver().decrypt_with_ad(b"", &ciphertext).unwrap(),
+            b"hello"
+        );
+    }
+
+    #[test]
+    fn erases_its_secrets_when_a_handshake_fails() {
+        let (mut initiator, mut responder) = parties();
+
+        let first = initiator.write_message(b"payload").unwrap();
+        responder.read_message(&first).unwrap();
+
+        assert!(initiator.local_ephemeral.is_some());
+        assert!(initiator.read_message(b"").is_err());
+        assert_eq!(initiator.action(), Action::Failed);
+        assert!(initiator.local_ephemeral.is_none());
+
+        let (mut initiator, mut responder) = parties();
+
+        let first = initiator.write_message(b"payload").unwrap();
+        responder.read_message(&first).unwrap();
+        let second = responder.write_message(b"payload").unwrap();
+        initiator.read_message(&second).unwrap();
+        let mut third = initiator.write_message(b"payload").unwrap();
+        let last = third.len() - 1;
+        third[last] ^= 0x01;
+
+        assert!(responder.local_static.is_some());
+        assert!(responder.read_message(&third).is_err());
+        assert_eq!(responder.action(), Action::Failed);
+        assert!(responder.local_static.is_none());
     }
 }

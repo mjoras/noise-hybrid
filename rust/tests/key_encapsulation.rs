@@ -64,8 +64,8 @@ fn concatenates_parts_of_hybrid_values() {
     assert_eq!(kem.public_key_length(), ML_KEM_LENGTH + X448_LENGTH);
     assert_eq!(kem.ciphertext_length(), ML_KEM_LENGTH + X448_LENGTH);
     assert_eq!(
-        encapsulation.shared_secret,
-        [ml_kem_secret, x448_secret].concat()
+        *encapsulation.shared_secret,
+        [ml_kem_secret.as_slice(), x448_secret.as_slice()].concat()
     );
     assert_eq!(encapsulation.shared_secret.len(), 32 + X448_LENGTH);
 }

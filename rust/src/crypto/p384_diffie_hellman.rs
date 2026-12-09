@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
 use p384::NistP384;
+use zeroize::Zeroizing;
 
 use super::nist_curve::NistCurve;
 use super::{DiffieHellman, RandomSource, RawKeyPair};
@@ -38,7 +39,7 @@ impl DiffieHellman for P384DiffieHellman {
 
     /// A point that is not on the curve is rejected. The curve has prime
     /// order, so there are no points of small order to rule out.
-    fn agree(&self, private_key: &[u8], public_key: &[u8]) -> Result<Vec<u8>, Error> {
+    fn agree(&self, private_key: &[u8], public_key: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
         NistCurve::<NistP384>::agree(private_key, public_key)
     }
 }

@@ -24,7 +24,9 @@ pub trait DiffieHellman: Send + Sync {
 
     fn generate_key_pair(&self, random: &mut dyn RandomSource) -> RawKeyPair;
 
+    /// The shared secret, erased from memory when it is dropped.
+    ///
     /// Fails with [`Error::InvalidKey`] if either key is malformed or the
     /// shared secret is all zeros.
-    fn agree(&self, private_key: &[u8], public_key: &[u8]) -> Result<Vec<u8>, Error>;
+    fn agree(&self, private_key: &[u8], public_key: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error>;
 }

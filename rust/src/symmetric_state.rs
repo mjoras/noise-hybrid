@@ -1,14 +1,19 @@
 use alloc::vec::Vec;
 
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::crypto::CipherSuite;
 use crate::pattern::Role;
 use crate::{CipherState, CipherStatePair, Error};
 
 /// The running state of a handshake: a hash of everything sent and received,
 /// and a chaining key that absorbs each shared secret.
+///
+/// The chaining key is erased from memory when it is replaced or dropped.
+/// The handshake hash is a hash of what was sent, so it is not a secret.
 pub(crate) struct SymmetricState {
     suite: CipherSuite,
-    chaining_key: Vec<u8>,
+    chaining_key: Zeroizing<Vec<u8>>,
     handshake_hash: Vec<u8>,
     cipher_state: Option<CipherState>,
 }
@@ -19,7 +24,7 @@ impl SymmetricState {
 
         Self {
             suite,
-            chaining_key: handshake_hash.clone(),
+            chaining_key: Zeroizing::new(handshake_hash.clone()),
             handshake_hash,
             cipher_state: None,
         }
@@ -84,6 +89,14 @@ impl SymmetricState {
         }
     }
 
+    /// Erases the chaining key and drops the cipher state, for a handshake
+    /// that has split or failed. The handshake hash is kept: it is not a
+    /// secret, and the caller may still ask for it.
+    pub(crate) fn erase_secrets(&mut self) {
+        self.chaining_key.zeroize();
+        self.cipher_state = None;
+    }
+
     pub(crate) fn handshake_hash(&self) -> &[u8] {
         &self.handshake_hash
     }
@@ -105,5 +118,29 @@ impl SymmetricState {
         let cipher = self.suite.cipher();
 
         CipherState::new(cipher, &derived_key[..cipher.key_length()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn erases_the_chaining_key_and_cipher_and_keeps_the_hash() {
+        let suite = CipherSuite::for_name("MLKEM768+448_AESGCM_SHA512").unwrap();
+        let mut state = SymmetricState::new(suite, "Noise_NNmlkem_MLKEM768+448_AESGCM_SHA512");
+
+        state.mix_hash(b"prologue");
+        state.mix_key(&[7; 88]);
+        let hash = state.handshake_hash().to_vec();
+
+        assert!(!state.chaining_key.is_empty());
+        assert!(state.cipher_state.is_some());
+
+        state.erase_secrets();
+
+        assert!(state.chaining_key.is_empty());
+        assert!(state.cipher_state.is_none());
+        assert_eq!(state.handshake_hash(), hash.as_slice());
     }
 }

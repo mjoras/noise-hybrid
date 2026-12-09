@@ -2,6 +2,8 @@ use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use zeroize::Zeroizing;
+
 use super::{DiffieHellman, Encapsulation, KeyEncapsulation, RandomSource, RawKeyPair};
 use crate::Error;
 
@@ -56,7 +58,11 @@ impl KeyEncapsulation for DiffieHellmanKeyEncapsulation {
         })
     }
 
-    fn decapsulate(&self, private_key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+    fn decapsulate(
+        &self,
+        private_key: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
         if ciphertext.len() != self.ciphertext_length() {
             return Err(Error::InvalidMessage(
                 "Diffie-Hellman ciphertext has the wrong length",

@@ -16,7 +16,14 @@ default = ["std"]
 std = ["dep:getrandom"]
 
 [dependencies]
-aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
+# aes-gcm's zeroize feature erases only a temporary of its own. It does not
+# turn on erasure in the crates that hold the AES round keys and the GHASH
+# key, so aes, ghash and polyval are named here, at the versions aes-gcm 0.10
+# uses, only to turn theirs on.
+aes = { version = "0.8", default-features = false, features = ["zeroize"] }
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
+ghash = { version = "0.5", default-features = false, features = ["zeroize"] }
+polyval = { version = "0.6.2", default-features = false, features = ["zeroize"] }
 elliptic-curve = { version = "0.14.3", default-features = false, features = ["ecdh", "sec1"] }
 getrandom = { version = "0.4", optional = true }
 hmac = { version = "0.12.1", default-features = false }

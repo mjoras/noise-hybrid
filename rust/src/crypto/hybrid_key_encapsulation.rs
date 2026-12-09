@@ -76,11 +76,21 @@ impl KeyEncapsulation for HybridKeyEncapsulation {
 
         Ok(Encapsulation {
             ciphertext: [first.ciphertext, second.ciphertext].concat(),
-            shared_secret: [first.shared_secret, second.shared_secret].concat(),
+            shared_secret: Zeroizing::new(
+                [
+                    first.shared_secret.as_slice(),
+                    second.shared_secret.as_slice(),
+                ]
+                .concat(),
+            ),
         })
     }
 
-    fn decapsulate(&self, private_key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+    fn decapsulate(
+        &self,
+        private_key: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
         let (first_key, second_key) = Self::split(
             private_key,
             self.first.private_key_length(),
@@ -95,6 +105,8 @@ impl KeyEncapsulation for HybridKeyEncapsulation {
         let first = self.first.decapsulate(first_key, first_ciphertext)?;
         let second = self.second.decapsulate(second_key, second_ciphertext)?;
 
-        Ok([first, second].concat())
+        Ok(Zeroizing::new(
+            [first.as_slice(), second.as_slice()].concat(),
+        ))
     }
 }

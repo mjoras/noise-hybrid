@@ -21,6 +21,7 @@ dependencies = [
  "cfg-if",
  "cipher",
  "cpufeatures 0.2.17",
+ "zeroize",
 ]
 
 [[package]]
@@ -35,6 +36,7 @@ dependencies = [
  "ctr",
  "ghash",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -419,6 +421,7 @@ checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
  "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -704,14 +707,17 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 name = "noise-hybrid"
 version = "0.2.0"
 dependencies = [
+ "aes",
  "aes-gcm",
  "elliptic-curve",
  "getrandom",
+ "ghash",
  "hex",
  "hmac 0.12.1",
  "libcrux-ml-kem",
  "p384",
  "p521",
+ "polyval",
  "serde",
  "serde_json",
  "sha2",
@@ -825,6 +831,7 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]

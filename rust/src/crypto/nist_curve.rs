@@ -46,14 +46,19 @@ where
 
     /// A point that is not on the curve is rejected. The curve has prime
     /// order, so there are no points of small order to rule out.
-    pub(super) fn agree(private_key: &[u8], public_key: &[u8]) -> Result<Vec<u8>, Error> {
+    pub(super) fn agree(
+        private_key: &[u8],
+        public_key: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
         let private_key = Self::decode_private_key(private_key)?;
         let public_key = Self::decode_public_key(public_key)?;
 
-        Ok(private_key
-            .diffie_hellman(&public_key)
-            .raw_secret_bytes()
-            .to_vec())
+        Ok(Zeroizing::new(
+            private_key
+                .diffie_hellman(&public_key)
+                .raw_secret_bytes()
+                .to_vec(),
+        ))
     }
 
     /// Draws a scalar's worth of bytes and masks the first, then draws

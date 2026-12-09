@@ -68,7 +68,7 @@ fn check(curve: &str, diffie_hellman: &dyn DiffieHellman) {
             .agree(&each.private_key, &each.public_key)
             .unwrap_or_else(|_| panic!("{} was rejected", each.description));
 
-        assert_eq!(secret, each.shared, "{}", each.description);
+        assert_eq!(*secret, each.shared, "{}", each.description);
     }
 
     for each in rejections {

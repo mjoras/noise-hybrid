@@ -17,6 +17,9 @@ pub trait AeadCipher: Send + Sync {
 }
 
 /// A key that has been prepared for use with its cipher.
+///
+/// A key is dropped when the handshake or channel that holds it is done
+/// with it, and should erase itself from memory then.
 pub trait AeadKey: Send {
     fn encrypt(&self, nonce: u64, associated_data: &[u8], plaintext: &[u8]) -> Vec<u8>;
 
